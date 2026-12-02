@@ -323,6 +323,17 @@
   opacity: 0.5;
 }
 
+/* Admin: deactivated question's week cells (checkboxes) stay fully visible */
+.evaluation-page .evaluation-table tbody tr.evaluation-inactive.is-admin-row td.evaluation-week {
+  opacity: 1;
+}
+
+/* Admin: checked boxes of a deactivated question get a red border */
+.evaluation-page .evaluation-table tbody tr.evaluation-inactive.is-admin-row .evaluation-week-cell input[type='checkbox']:checked {
+  outline: 2px solid var(--ev-red);
+  outline-offset: 2px;
+}
+
 /* ---- week cells --------------------------------------------------------- */
 .evaluation-page .evaluation-table td.evaluation-week {
   text-align: center;

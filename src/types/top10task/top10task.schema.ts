@@ -64,7 +64,8 @@ export const top10TaskFormSchema = z
     actualTime: z.number().default(0),
     createdTime: z.string().nullable().optional(),
     assignDate: z.string().min(1, "Assign Date is required!"),
-    isRecurrent: z.boolean().default(false),
+    // isRecurrent: z.boolean().default(false),
+    isRecurrent: z.boolean().default(true), // Default to true for new tasks, can be changed by user
   })
   .refine(
     (data) => {

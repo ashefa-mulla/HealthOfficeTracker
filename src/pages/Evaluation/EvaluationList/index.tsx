@@ -666,7 +666,7 @@ const EvaluationList: React.FC = () => {
                       {rows.map((row, index) => (
                         <tr
                           key={row.questionId}
-                          className={row.isActive ? '' : 'evaluation-inactive'}
+                          className={`${row.isActive ? '' : 'evaluation-inactive'} ${isAdmin ? 'is-admin-row' : ''}`}
                         >
                           <td className="evaluation-question">
                             <div className="evaluation-question-inner">

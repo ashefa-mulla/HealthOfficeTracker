@@ -21,7 +21,8 @@ export const emptyTop10TaskForm = (loggedInUserId?: number): Top10TaskForm => ({
   actualTime: 0,
   createdTime: formatLocalDateToIso(new Date()),
   assignDate: formatLocalDateToIso(new Date()),
-  isRecurrent: false,
+  // isRecurrent: false,
+  isRecurrent: true, // Default to true for new tasks, can be changed by user
 });
 
 export const toTop10TaskForm = (
@@ -73,7 +74,8 @@ export const toTop10TaskForm = (
     assignDate: isClone
       ? formatLocalDateToIso(new Date())
       : (data?.assignDate ? formatLocalDateToIso(data.assignDate) : formatLocalDateToIso(new Date())),
-    isRecurrent: isClone ? false : Boolean(data?.isRecurrent),
+    // isRecurrent: isClone ? false : Boolean(data?.isRecurrent),
+    isRecurrent: isClone ? true : Boolean(data?.isRecurrent),
   };
 };
 
