@@ -1,5 +1,5 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { EvaluationRow } from '@/types/evaluation/evaluation.types';
+import { EvaluationMinusPoint, EvaluationRow } from '@/types/evaluation/evaluation.types';
 import { LeaveEmployeeItem } from '@/types/leave/leave.types';
 import {
   createBaseState,
@@ -9,11 +9,17 @@ import {
 
 export interface EvaluationExtendedState extends BaseEntityState<EvaluationRow, never> {
   employeeList: LeaveEmployeeItem[];
+  /** Active minus points of the selected employee/month */
+  minusList: EvaluationMinusPoint[];
+  /** Set when the minus points could not be loaded (the total is then not shown) */
+  minusError: string | null;
 }
 
 const initialState: EvaluationExtendedState = {
   ...createBaseState<EvaluationRow, never>(),
   employeeList: [],
+  minusList: [],
+  minusError: null,
 };
 
 const evaluationSlice = createSlice({
@@ -37,6 +43,16 @@ const evaluationSlice = createSlice({
       state.employeeList = action.payload;
     },
 
+    setMinusList: (state, action: PayloadAction<EvaluationMinusPoint[]>) => {
+      state.minusList = action.payload;
+      state.minusError = null;
+    },
+
+    setMinusError: (state, action: PayloadAction<string>) => {
+      state.minusList = [];
+      state.minusError = action.payload;
+    },
+
     /** After lock / unlock: the whole month is locked or not */
     setLockState: (state, action: PayloadAction<boolean>) => {
       state.list = state.list.map((r) => ({ ...r, isLocked: action.payload }));
@@ -55,6 +71,8 @@ export const {
   fetchSuccess,
   clearList,
   setEmployeeList,
+  setMinusList,
+  setMinusError,
   setLockState,
   setError,
   clearError,

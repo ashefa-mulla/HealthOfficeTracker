@@ -2,6 +2,7 @@ import { createAsyncThunk } from '@reduxjs/toolkit';
 import evaluationService from '../../services/evaluationService';
 import toastService from '../../services/toastService';
 import {
+  EvaluationAdminChangePayload,
   EvaluationLockPayload,
   EvaluationQuestionPayload,
   EvaluationSubmissionPayload,
@@ -11,6 +12,8 @@ import {
   setSaving,
   fetchSuccess,
   setEmployeeList,
+  setMinusList,
+  setMinusError,
   setLockState,
   setError,
   saveSuccess,
@@ -151,6 +154,51 @@ export const removeEvaluationQuestion = createAsyncThunk(
       return id;
     } catch (error: any) {
       const errorMsg = error?.message || 'Error deleting record';
+      dispatch(setError(errorMsg));
+      toastService.error(errorMsg);
+      throw error;
+    }
+  }
+);
+
+/** Active minus points for the selected employee/month. On error minusError is set and the page hides the total. */
+export const fetchEvaluationMinusPoints = createAsyncThunk(
+  'evaluation/fetchEvaluationMinusPoints',
+  async (
+    params: { employeeId: number; evalYear: number; evalMonth: number },
+    { dispatch }
+  ) => {
+    try {
+      const list = await evaluationService.getMonthlyMinusPoints(
+        params.employeeId,
+        params.evalYear,
+        params.evalMonth
+      );
+      dispatch(setMinusList(list));
+      return list;
+    } catch (error: any) {
+      const errorMsg = error?.message || 'Failed to fetch minus points';
+      dispatch(setMinusError(errorMsg));
+      toastService.error(errorMsg);
+      throw error;
+    }
+  }
+);
+
+/**
+ * Admin uncheck (with or without a -1 minus point) and re-check of penalised points, saved in one transaction.
+ * No success toast here: the normal evaluation save runs next and shows "Evaluation is saved".
+ */
+export const saveEvaluationAdminChanges = createAsyncThunk(
+  'evaluation/saveEvaluationAdminChanges',
+  async (payload: EvaluationAdminChangePayload[], { dispatch }) => {
+    try {
+      dispatch(setSaving());
+      const response = await evaluationService.saveAdminChanges(payload);
+      dispatch(saveSuccess());
+      return response;
+    } catch (error: any) {
+      const errorMsg = error?.message || 'Failed to save minus points';
       dispatch(setError(errorMsg));
       toastService.error(errorMsg);
       throw error;

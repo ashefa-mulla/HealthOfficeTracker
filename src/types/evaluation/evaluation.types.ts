@@ -61,3 +61,26 @@ export interface EvaluationLockPayload {
   lockedAt: string | null;
   lockedBy: number | null;
 }
+
+/** Active minus point from GET /api/EvaluationMinusPoint/monthly (EvaluationMinusPointModel) */
+export interface EvaluationMinusPoint {
+  id: number;
+  employeeId: number;
+  questionId: number;
+  evalYear: number;
+  evalMonth: number;
+  /** Original evaluation week of the penalised point */
+  weekOfMonth: number;
+  /** Subtracted from the total */
+  points: number;
+}
+
+/** One admin change for POST /api/EvaluationMinusPoint/savechanges (EvaluationAdminChangeModel) */
+export interface EvaluationAdminChangePayload {
+  /** Id of the saved row shown on screen */
+  submissionId: number;
+  /** false = uncheck, true = re-check */
+  newAnswer: boolean;
+  /** Uncheck only: true = also give a -1 minus point */
+  applyMinusPoint: boolean;
+}

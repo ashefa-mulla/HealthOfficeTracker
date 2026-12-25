@@ -454,7 +454,7 @@
 /* ---- lock / additional points ------------------------------------------ */
 .evaluation-page .evaluation-options {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 16px;
   margin-bottom: 1.25rem;
 }
@@ -494,6 +494,11 @@
 .evaluation-page .evaluation-option-icon.comment {
   background: #e1f5fb;
   color: var(--ev-accent);
+}
+
+.evaluation-page .evaluation-option-icon.minus {
+  background: #fdecea;
+  color: var(--ev-red);
 }
 
 .evaluation-page .evaluation-option-body {
@@ -629,6 +634,19 @@
   border-top-color: #f1b44c;
 }
 
+/* Non-admin: Additional Points + Minus Points tiles (read only) */
+.evaluation-page .evaluation-tiles.with-extra {
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.evaluation-page .evaluation-tile.additional {
+  border-top-color: var(--ev-green);
+}
+
+.evaluation-page .evaluation-tile.minus {
+  border-top-color: var(--ev-red);
+}
+
 .evaluation-page .evaluation-tile.total {
   background: linear-gradient(135deg, var(--ev-brand), var(--ev-brand-dark));
   border-color: var(--ev-brand-dark);
@@ -668,7 +686,8 @@
     grid-template-columns: 1fr;
   }
 
-  .evaluation-page .evaluation-tiles {
+  .evaluation-page .evaluation-tiles,
+  .evaluation-page .evaluation-tiles.with-extra {
     grid-template-columns: repeat(2, 1fr);
   }
 

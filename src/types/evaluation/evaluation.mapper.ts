@@ -1,4 +1,4 @@
-import { EvaluationRow, EvaluationWeek } from "./evaluation.types";
+import { EvaluationMinusPoint, EvaluationRow, EvaluationWeek } from "./evaluation.types";
 
 /** Case-insensitive lookup so camelCase spelling differences (questionID / questionId) never matter. */
 const pick = (row: any, name: string): any => {
@@ -36,4 +36,14 @@ export const toEvaluationRow = (row: any): EvaluationRow => ({
   isLocked: Boolean(pick(row, "isLocked")),
   lockId: Number(pick(row, "lockId") || 0),
   weeks: [1, 2, 3, 4].map((n) => toWeek(row, n)),
+});
+
+export const toEvaluationMinusPoint = (row: any): EvaluationMinusPoint => ({
+  id: Number(pick(row, "id") || 0),
+  employeeId: Number(pick(row, "employeeId") || 0),
+  questionId: Number(pick(row, "questionId") || 0),
+  evalYear: Number(pick(row, "evalYear") || 0),
+  evalMonth: Number(pick(row, "evalMonth") || 0),
+  weekOfMonth: Number(pick(row, "weekOfMonth") || 0),
+  points: Number(pick(row, "points") || 0),
 });

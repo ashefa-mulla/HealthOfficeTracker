@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import Select from 'react-select';
-import { Spinner } from 'reactstrap';
+import { Modal, ModalBody, Spinner } from 'reactstrap';
 import { RootState } from '@/slices';
 import DeleteModal from '@/Components/Common/DeleteModal';
 import {
+  EvaluationAdminChangePayload,
+  EvaluationMinusPoint,
   EvaluationRow,
   EvaluationSubmissionPayload,
 } from '@/types/evaluation/evaluation.types';
 import {
   fetchEvaluationSummary,
   fetchEvaluationEmployees,
+  fetchEvaluationMinusPoints,
+  saveEvaluationAdminChanges,
   saveEvaluationQuestion,
   saveEvaluationSubmissions,
   toggleEvaluationLock,
@@ -40,6 +44,10 @@ type Option = { value: number; label: string };
 interface CellEdit {
   answer?: boolean;
   note?: WeekNote;
+  /** Admin unchecked a saved checked point: 'yes' = also give a -1 minus point, 'no' = uncheck only */
+  minus?: 'yes' | 'no';
+  /** The minus point endpoint already saved this cell's uncheck / re-check (do not send it again) */
+  minusSaved?: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -121,7 +129,7 @@ const EvaluationList: React.FC = () => {
   // Admin: all employees + question management + lock. Others (e.g. Ancillary Staff): own evaluation only.
   const isAdmin = isAdminUser(profileInfo);
 
-  const { list, loading, saving, employeeList } = useSelector(
+  const { list, loading, saving, employeeList, minusList, minusError } = useSelector(
     (state: RootState) => (state as any).Evaluation
   );
 
@@ -151,6 +159,9 @@ const EvaluationList: React.FC = () => {
   const [deleteModal, setDeleteModal] = useState(false);
   const [selectedDeleteId, setSelectedDeleteId] = useState<number | null>(null);
 
+  // Minus point popup (admin unchecks a saved checked point)
+  const [minusTarget, setMinusTarget] = useState<{ row: EvaluationRow; week: number } | null>(null);
+
   const [hasSearched, setHasSearched] = useState(false);
 
   const employeeOptions: Option[] = useMemo(
@@ -172,6 +183,7 @@ const EvaluationList: React.FC = () => {
       setEdits({});
       setApplied(f);
       setHasSearched(true);
+      dispatch(fetchEvaluationMinusPoints({ employeeId: f.employeeId, evalYear: f.year, evalMonth: f.month }));
       return dispatch(
         fetchEvaluationSummary({ employeeId: f.employeeId, evalYear: f.year, evalMonth: f.month })
       );
@@ -304,8 +316,46 @@ const EvaluationList: React.FC = () => {
   const setAnswer = (row: EvaluationRow, week: number, value: boolean) => {
     setEdits((prev) => ({
       ...prev,
-      [cellKey(row, week)]: { ...prev[cellKey(row, week)], answer: value },
+      [cellKey(row, week)]: { ...prev[cellKey(row, week)], answer: value, minus: undefined, minusSaved: undefined },
     }));
+  };
+
+  // Admin unchecking a saved checked point: ask about a -1 minus point first (Cancel keeps it checked).
+  const handleAnswerChange = (row: EvaluationRow, week: number, value: boolean) => {
+    const saved = row.weeks[week - 1];
+    if (isAdmin && !value && saved.answer === true && Number(saved.id || 0) > 0) {
+      setMinusTarget({ row, week });
+      return;
+    }
+    setAnswer(row, week, value);
+  };
+
+  // Yes = uncheck and -1, No = uncheck only. Saved on Submit Evaluation.
+  const applyMinusDecision = (giveMinus: boolean) => {
+    if (!minusTarget) return;
+    const { row, week } = minusTarget;
+    setEdits((prev) => ({
+      ...prev,
+      [cellKey(row, week)]: { ...prev[cellKey(row, week)], answer: false, minus: giveMinus ? 'yes' : 'no', minusSaved: undefined },
+    }));
+    setMinusTarget(null);
+  };
+
+  // ---- minus points ----------------------------------------------------------
+  // Saved active minus points of one point (question + week)
+  const savedCellMinus = (row: EvaluationRow, week: number): number =>
+    ((minusList || []) as EvaluationMinusPoint[])
+      .filter((m) => m.questionId === row.questionId && m.weekOfMonth === week)
+      .reduce((sum, m) => sum + Number(m.points || 0), 0);
+
+  // Minus points of one point once the unsaved admin change is saved (same rules as the API)
+  const cellMinus = (row: EvaluationRow, week: number): number => {
+    const saved = savedCellMinus(row, week);
+    const e = edits[cellKey(row, week)];
+    if (!isAdmin || !e || e.minusSaved || Number(row.weeks[week - 1].id || 0) === 0) return saved;
+    if (e.answer === true) return 0; // admin re-check cancels the penalty
+    if (e.answer === false && e.minus === 'yes') return saved > 0 ? saved : 1; // only one active per point
+    return saved;
   };
 
   const openComment = (row: EvaluationRow, week: number) => {
@@ -345,6 +395,11 @@ const EvaluationList: React.FC = () => {
       toastService.info('No changes to save.');
       return;
     }
+    // Re-check routing needs the saved minus points; never save without them.
+    if (minusError) {
+      toastService.error('Minus points could not be loaded. Please reload the page before saving.');
+      return;
+    }
 
     const today = new Date();
     const updatedDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
@@ -379,7 +434,40 @@ const EvaluationList: React.FC = () => {
       return;
     }
 
+    // Admin uncheck of a saved checked point (Yes / No) and admin re-check of a penalised point are saved
+    // first by the minus point endpoint (one transaction). Their cells stay in the normal save for comments.
+    const adminChanges: EvaluationAdminChangePayload[] = [];
+    const adminChangeKeys: string[] = [];
+    if (isAdmin) {
+      rows.forEach((row) => {
+        [1, 2, 3, 4].forEach((week) => {
+          const e = edits[cellKey(row, week)];
+          const submissionId = Number(row.weeks[week - 1].id || 0);
+          if (!e || e.minusSaved || submissionId === 0) return;
+          if (e.answer === false && e.minus) {
+            adminChanges.push({ submissionId, newAnswer: false, applyMinusPoint: e.minus === 'yes' });
+            adminChangeKeys.push(cellKey(row, week));
+          } else if (e.answer === true && savedCellMinus(row, week) > 0) {
+            adminChanges.push({ submissionId, newAnswer: true, applyMinusPoint: false });
+            adminChangeKeys.push(cellKey(row, week));
+          }
+        });
+      });
+    }
+
     try {
+      if (adminChanges.length > 0) {
+        await dispatch(saveEvaluationAdminChanges(adminChanges)).unwrap();
+        // Saved: mark these cells so a retry (if the normal save below fails) does not send them again.
+        setEdits((prev) => {
+          const next = { ...prev };
+          adminChangeKeys.forEach((k) => {
+            if (next[k]) next[k] = { ...next[k], minus: undefined, minusSaved: true };
+          });
+          return next;
+        });
+        dispatch(fetchEvaluationMinusPoints({ employeeId: applied.employeeId, evalYear: applied.year, evalMonth: applied.month }));
+      }
       await dispatch(saveEvaluationSubmissions(payload)).unwrap();
       if (!isAdmin) {
         toastService.info('This evaluation can be accessed only from Friday to Monday at midnight.');
@@ -390,11 +478,19 @@ const EvaluationList: React.FC = () => {
     }
   };
 
-  // ---- summary: checked answers per week (visible rows) + additional points ---
+  // ---- summary: checked answers per week (visible rows) + additional points - minus points ---
   const weekTotals = [1, 2, 3, 4].map((week) =>
     rows.reduce((sum, row) => sum + (cellAnswer(row, week) ? 1 : 0), 0)
   );
-  const grandTotal = weekTotals.reduce((x, y) => x + y, 0) + Number(additionalPoints || 0);
+  // All active minus points of the month, adjusted for unsaved admin changes on the visible points
+  const minusPoints =
+    ((minusList || []) as EvaluationMinusPoint[]).reduce((sum, m) => sum + Number(m.points || 0), 0) +
+    rows.reduce(
+      (sum, row) =>
+        sum + [1, 2, 3, 4].reduce((s, week) => s + cellMinus(row, week) - savedCellMinus(row, week), 0),
+      0
+    );
+  const grandTotal = weekTotals.reduce((x, y) => x + y, 0) + Number(additionalPoints || 0) - minusPoints;
 
   // ---- lock ------------------------------------------------------------------
   const handleToggleLock = async (checked: boolean) => {
@@ -693,7 +789,7 @@ const EvaluationList: React.FC = () => {
                                   type="checkbox"
                                   checked={cellAnswer(row, week)}
                                   disabled={readOnly || !row.isActive || !canEditWeek(week)}
-                                  onChange={(e) => setAnswer(row, week, e.target.checked)}
+                                  onChange={(e) => handleAnswerChange(row, week, e.target.checked)}
                                 />
                                 <button
                                   type="button"
@@ -799,6 +895,25 @@ const EvaluationList: React.FC = () => {
                 </div>
 
                 <div className="evaluation-option">
+                  <span className="evaluation-option-icon minus">
+                    <i className="mdi mdi-minus-circle-outline"></i>
+                  </span>
+                  <div className="evaluation-option-body">
+                    <label htmlFor="evaluationMinusPoints">Minus Points</label>
+                    <input
+                      id="evaluationMinusPoints"
+                      type="number"
+                      className="form-control"
+                      value={minusError ? '' : minusPoints}
+                      placeholder={minusError ? 'Not loaded' : undefined}
+                      title="Given when unchecking a wrong point. Subtracted from the Week Total."
+                      readOnly
+                      disabled
+                    />
+                  </div>
+                </div>
+
+                <div className="evaluation-option">
                   <span className="evaluation-option-icon comment">
                     <i className="mdi mdi-comment-text-outline"></i>
                   </span>
@@ -848,18 +963,43 @@ const EvaluationList: React.FC = () => {
                 <h5 className="evaluation-summary-title">
                   <i className="mdi mdi-chart-box-outline"></i> Monthly Evaluation Summary
                 </h5>
-                <div className="evaluation-tiles">
+                <div className={`evaluation-tiles ${!isAdmin ? 'with-extra' : ''}`}>
                   {weekTotals.map((t, i) => (
                     <div key={i} className={`evaluation-tile week-${i + 1}`}>
                       <span className="evaluation-tile-label">Week {i + 1}</span>
                       <span className="evaluation-tile-value">{t}</span>
                     </div>
                   ))}
+                  {/* Non-admin: read-only Additional Points and Minus Points (admins see the cards above) */}
+                  {!isAdmin && (
+                    <>
+                      <div className="evaluation-tile additional">
+                        <span className="evaluation-tile-label">Additional Points</span>
+                        <span className="evaluation-tile-value">{Number(additionalPoints || 0)}</span>
+                      </div>
+                      <div className="evaluation-tile minus">
+                        <span className="evaluation-tile-label">Minus Points</span>
+                        <span className="evaluation-tile-value">{minusError ? '—' : minusPoints}</span>
+                      </div>
+                    </>
+                  )}
                   <div className="evaluation-tile total">
                     <span className="evaluation-tile-label">Week Total</span>
-                    <span className="evaluation-tile-value">{grandTotal}</span>
+                    <span className="evaluation-tile-value">{minusError ? '—' : grandTotal}</span>
                   </div>
                 </div>
+                {minusError && (
+                  <div className="alert alert-danger mt-3 mb-0 d-flex align-items-center gap-2" role="alert">
+                    <i className="mdi mdi-alert-circle-outline"></i>
+                    <span>
+                      Minus points could not be loaded ({minusError}), so the Week Total is not shown.
+                      Please reload the page.
+                    </span>
+                    <button type="button" className="btn btn-sm btn-outline-danger ms-auto" onClick={reload}>
+                      Reload
+                    </button>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -896,6 +1036,44 @@ const EvaluationList: React.FC = () => {
           onCloseClick={() => setDeleteModal(false)}
           loading={saving}
         />
+
+        {/* Minus Point Modal (admin unchecks a saved checked point) - same reactstrap Modal markup as DeleteModal */}
+        <Modal isOpen={!!minusTarget} toggle={() => setMinusTarget(null)} centered>
+          <div className="modal-content">
+            <ModalBody className="px-4 py-5 text-center">
+              <button
+                type="button"
+                onClick={() => setMinusTarget(null)}
+                className="btn-close position-absolute end-0 top-0 m-3"
+                aria-label="Close"
+              ></button>
+              <div className="avatar-sm mb-4 mx-auto text-danger">
+                <div
+                  className="d-flex align-items-center justify-content-center bg-danger bg-opacity-10 rounded-circle mx-auto"
+                  style={{ width: '60px', height: '60px', fontSize: '28px' }}
+                >
+                  <i className="mdi mdi-minus-circle-outline"></i>
+                </div>
+              </div>
+              <h5 className="mb-2">Minus Point</h5>
+              <p className="text-muted font-size-15 mb-4">
+                Do you want to give a -1 minus point for this wrong evaluation?
+              </p>
+
+              <div className="d-flex gap-2 justify-content-center mb-0">
+                <button type="button" className="btn btn-danger px-4" onClick={() => applyMinusDecision(true)}>
+                  Yes
+                </button>
+                <button type="button" className="btn btn-primary px-4" onClick={() => applyMinusDecision(false)}>
+                  No
+                </button>
+                <button type="button" className="btn btn-secondary px-4" onClick={() => setMinusTarget(null)}>
+                  Cancel
+                </button>
+              </div>
+            </ModalBody>
+          </div>
+        </Modal>
       </div>
     </React.Fragment>
   );

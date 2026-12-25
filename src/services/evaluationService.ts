@@ -1,14 +1,19 @@
 import axiosInstance from '@/config/axiosInstance';
-import { axiosErrorToApiError } from '@/types/errors';
+import { ApiError, axiosErrorToApiError } from '@/types/errors';
 import {
+  EvaluationAdminChangePayload,
   EvaluationLockPayload,
+  EvaluationMinusPoint,
   EvaluationQuestionPayload,
   EvaluationRow,
   EvaluationSubmissionPayload,
 } from '@/types/evaluation/evaluation.types';
-import { toEvaluationRow } from '@/types/evaluation/evaluation.mapper';
+import { toEvaluationMinusPoint, toEvaluationRow } from '@/types/evaluation/evaluation.mapper';
 
 const BASE_EMPLOYEE = '/api/employee';
+const BASE_MINUS_POINT = '/api/EvaluationMinusPoint';
+// The minus point endpoints need a valid (not expired) login token
+const SESSION_EXPIRED = 'Your login session has expired. Please log out and log in again.';
 
 class EvaluationService {
   /**
@@ -120,6 +125,50 @@ class EvaluationService {
       );
       return response.data ?? true;
     } catch (error) {
+      throw axiosErrorToApiError(error);
+    }
+  }
+
+  /**
+   * GET /api/EvaluationMinusPoint/monthly?employeeId={id}&evalYear={y}&evalMonth={m}
+   * Active minus points of the employee for the month (empty list when none).
+   */
+  async getMonthlyMinusPoints(
+    employeeId: number,
+    evalYear: number,
+    evalMonth: number
+  ): Promise<EvaluationMinusPoint[]> {
+    try {
+      const response = await axiosInstance.get<any[]>(`${BASE_MINUS_POINT}/monthly`, {
+        params: { employeeId, evalYear, evalMonth },
+      });
+      return Array.isArray(response.data) ? response.data.map(toEvaluationMinusPoint) : [];
+    } catch (error) {
+      const err = error as any;
+      if (err?.status === 401) {
+        throw new ApiError(SESSION_EXPIRED, 401, err.statusText, err.data, error);
+      }
+      throw axiosErrorToApiError(error);
+    }
+  }
+
+  /**
+   * POST /api/EvaluationMinusPoint/savechanges (admin only)
+   * Admin uncheck (with or without a -1 minus point) and re-check of penalised points, in one transaction.
+   */
+  async saveAdminChanges(data: EvaluationAdminChangePayload[]): Promise<any> {
+    try {
+      const response = await axiosInstance.post<any>(`${BASE_MINUS_POINT}/savechanges`, data);
+      return response.data;
+    } catch (error) {
+      // Keep the API's { result } message (e.g. "This evaluation point is no longer checked...")
+      const err = error as any;
+      if (err?.status === 401) {
+        throw new ApiError(SESSION_EXPIRED, 401, err.statusText, err.data, error);
+      }
+      if (typeof err?.data?.result === 'string' && err.data.result.trim()) {
+        throw new ApiError(err.data.result, err.status, err.statusText, err.data, error);
+      }
       throw axiosErrorToApiError(error);
     }
   }
