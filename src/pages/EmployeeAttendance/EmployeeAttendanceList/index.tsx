@@ -5,6 +5,8 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Row, Col, Card, CardBody, Button } from 'reactstrap';
 import Select from 'react-select';
 import { RootState } from '@/slices';
+import { useAuthStore } from '@/store/useAuthStore';
+import { isAdminUser } from '@/helpers/userHelper';
 import TableContainer from '@/Components/Common/TableContainer';
 import DeleteModal from '@/Components/Common/DeleteModal';
 import { EmployeeAttendanceListItem } from '@/types/employeeAttendance/employeeAttendance.types';
@@ -180,6 +182,10 @@ const EmployeeAttendanceList: React.FC = () => {
       setSelectedDeleteId(null);
     }
   };
+
+  // Admin can edit approved records (and unapprove them from the form); everyone else gets view-only
+  const { profileInfo } = useAuthStore();
+  const isAdmin = isAdminUser(profileInfo || JSON.parse(localStorage.getItem('userProfile') || '{}'));
 
   const columns = useMemo<ColumnDef<EmployeeAttendanceListItem, any>[]>(
     () => [
@@ -378,9 +384,20 @@ const EmployeeAttendanceList: React.FC = () => {
                 >
                   <i className="mdi mdi-eye font-size-14 align-middle"></i>
                 </Link>
-                <span className="text-muted small" title="Attendance is approved and locked">
-                  <i className="mdi mdi-lock-outline font-size-14 align-middle"></i>
-                </span>
+                {isAdmin ? (
+                  <Link
+                    to={`/area/employeeattendance/edit/${id}`}
+                    className="btn btn-sm btn-subtle-primary"
+                    title="Edit Attendance (Admin)"
+                    style={{ padding: '4px 8px' }}
+                  >
+                    <i className="mdi mdi-pencil font-size-14 align-middle"></i>
+                  </Link>
+                ) : (
+                  <span className="text-muted small" title="Attendance is approved and locked">
+                    <i className="mdi mdi-lock-outline font-size-14 align-middle"></i>
+                  </span>
+                )}
               </div>
             );
           }
@@ -412,7 +429,7 @@ const EmployeeAttendanceList: React.FC = () => {
         },
       },
     ],
-    []
+    [isAdmin]
   );
 
   return (

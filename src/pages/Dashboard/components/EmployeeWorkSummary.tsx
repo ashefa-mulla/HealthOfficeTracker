@@ -14,27 +14,46 @@ import navicatLogo from '@/assets/images/apps/navicat.svg';
 import winrarLogo from '@/assets/images/apps/winrar.svg';
 import calculatorLogo from '@/assets/images/apps/calculator.svg';
 import dashboardService from '@/services/dashboardService';
+import timerService from '@/services/timerService';
+import { parseSafeDate } from '@/helpers/dateHelper';
 import {
   EmployeeActivityDetail,
   EmployeeMeetingDetail,
   EmployeeWorkTimeSummary,
 } from '@/types/dashboard/dashboard.types';
+import { PunchLogItem } from '@/types/timer/timer.types';
 
 const AUTO_REFRESH_MS = 2 * 60 * 1000;
 // App theme colours (src/assets/scss/_variables.scss): $primary / $secondary
 const ACTIVE_COLOUR = '#01a5d6';
 const IDLE_COLOUR = '#f59e0b';
 
-const todayYmd =(): string => {
-  const d = new Date();
+/** Local calendar day as YYYY-MM-DD */
+const ymdOf = (d: Date): string => {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+
+const todayYmd = (): string => ymdOf(new Date());
 
 const formatClock = (value?: string): string =>
   value
     ? new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
     : '-';
+
+/** Punch times (e.g. "2026-12-09 21:30:53", local time) shown as MM/DD/YYYY HH:mm:ss, like the Timer page */
+const formatPunchTime = (value?: string | null): string => {
+  const d = parseSafeDate(value);
+  if (!d) return '-';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
+/** "Vruti Mahesh Shah" -> "Vruti Shah" (first and last name only) */
+const firstLastName = (full?: string): string => {
+  const parts = (full || '').trim().split(/\s+/).filter(Boolean);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1]}` : parts[0] ?? '';
+};
 
 const formatSeconds = (total: number): string => {
   const s = Math.max(0, Math.round(total || 0));
@@ -287,6 +306,10 @@ const EmployeeWorkSummary: React.FC<Props> = ({ employeeId }) => {
   const [meetingsError, setMeetingsError] = useState<string>('');
   const [meetingsEmployee, setMeetingsEmployee] = useState<string>('');
 
+  const [punchOpen, setPunchOpen] = useState<boolean>(false);
+  const [punches, setPunches] = useState<PunchLogItem[]>([]);
+  const [punchesLoading, setPunchesLoading] = useState<boolean>(false);
+
   // silent = background refresh: no spinner, and a failed call keeps the rows already shown
   const loadSummary = useCallback(async (date: string, silent = false) => {
     // A personal view without a valid employee id must never fall back to "all employees"
@@ -375,6 +398,41 @@ const EmployeeWorkSummary: React.FC<Props> = ({ employeeId }) => {
     }
   };
 
+  // Clock in / out: same punch list as the Timer page's "Recent Punch Records" (all dates, filtered below)
+  const openPunches = async () => {
+    setPunchOpen(true);
+    setPunches([]);
+    setPunchesLoading(true);
+    try {
+      const res = await timerService.getUserLogsWithCaptureImg();
+      setPunches(Array.isArray(res) ? res : []);
+    } catch (err) {
+      console.warn('[Dashboard] Error fetching punch records:', err);
+    } finally {
+      setPunchesLoading(false);
+    }
+  };
+
+  // Shifts that overlap the selected day, newest first (same order as the Timer page):
+  // - a finished shift counts on every day it touches (e.g. 11:16 PM - 12:37 AM counts on both days)
+  // - a shift still open counts on the day it started, and on today until it is clocked out
+  const dayPunches = useMemo(() => {
+    const [y, m, d] = reportDate.split('-').map(Number);
+    const dayStart = new Date(y, m - 1, d).getTime();
+    const dayEnd = new Date(y, m - 1, d + 1).getTime();
+    const isToday = reportDate === todayYmd();
+    return punches
+      .map((p) => ({ punch: p, inAt: parseSafeDate(p.oExecDate), outAt: parseSafeDate(p.oOutDate) }))
+      .filter((x): x is { punch: PunchLogItem; inAt: Date; outAt: Date | null } => {
+        if (!x.inAt) return false;
+        const inT = x.inAt.getTime();
+        if (inT >= dayEnd) return false;
+        if (x.outAt) return x.outAt.getTime() > dayStart;
+        return isToday || inT >= dayStart;
+      })
+      .sort((a, b) => b.inAt.getTime() - a.inAt.getTime());
+  }, [punches, reportDate]);
+
   const totals = useMemo(
     () => ({
       seconds: rows.reduce((sum, r) => sum + (r.totalSeconds || 0), 0),
@@ -429,12 +487,12 @@ const EmployeeWorkSummary: React.FC<Props> = ({ employeeId }) => {
   const kpis = [
     isPersonal
       ? { icon: 'mdi-cursor-default-click-outline', label: 'Activities', value: String(rows[0]?.activityCount ?? 0), tone: 'blue' }
-      : { icon: 'mdi-account-group-outline', label: 'Employees Tracked', value: String(rows.length), tone: 'blue' },
+      : { icon: 'mdi-account-group-outline', label: 'Employees Tracked', value: String(rows.length), tone: 'blue', onClick: () => openPunches(), clickTitle: 'Click to see clock in / out times' },
     { icon: 'mdi-timer-outline', label: 'Total Time', value: formatSeconds(totals.seconds), tone: 'green' },
     isPersonal
       ? { icon: 'mdi-apps', label: 'Applications Used', value: String(rows[0]?.applicationCount ?? 0), tone: 'purple' }
       : { icon: 'mdi-chart-timeline-variant', label: 'Average / Employee', value: formatSeconds(avgSeconds), tone: 'purple' },
-    { icon: 'mdi-video-outline', label: 'In Meetings', value: formatSeconds(totals.meeting), tone: 'orange', onClick: () => openMeetings() },
+    { icon: 'mdi-video-outline', label: 'In Meetings', value: formatSeconds(totals.meeting), tone: 'orange', onClick: () => openMeetings(), clickTitle: 'Click to see meeting times' },
   ];
 
   return (
@@ -490,7 +548,7 @@ const EmployeeWorkSummary: React.FC<Props> = ({ employeeId }) => {
             className={`ews-kpi ews-kpi-${k.tone}`}
             style={k.onClick ? { cursor: 'pointer' } : undefined}
             onClick={k.onClick}
-            title={k.onClick ? 'Click to see meeting times' : undefined}
+            title={k.onClick ? k.clickTitle : undefined}
           >
             <span className="ews-kpi-icon">
               <i className={`mdi ${k.icon}`}></i>
@@ -802,6 +860,84 @@ const EmployeeWorkSummary: React.FC<Props> = ({ employeeId }) => {
                 </tbody>
               </Table>
             </div>
+          )}
+        </ModalBody>
+      </Modal>
+
+      <Modal isOpen={punchOpen} toggle={() => setPunchOpen(false)} size="xl" scrollable centered>
+        <ModalHeader toggle={() => setPunchOpen(false)}>Clock In / Out ({reportDate})</ModalHeader>
+        <ModalBody>
+          {punchesLoading ? (
+            <div className="text-center py-5">
+              <Spinner color="primary" />
+            </div>
+          ) : dayPunches.length === 0 ? (
+            <div className="text-center text-muted py-4">No clock in / out records on this date.</div>
+          ) : (
+            <>
+              <div className="text-muted small mb-2">
+                {new Set(dayPunches.map((x) => x.punch.fullname)).size} employee(s) · {dayPunches.length} punch(es)
+                <span className="ms-2 fst-italic">· shifts that overlap this day; open shifts show until clocked out</span>
+              </div>
+              <div className="ews-modal-wrap">
+                <Table className="modern-table ews-modal-table" size="sm">
+                  <thead>
+                    <tr>
+                      <th style={{ textAlign: 'left' }}>Name</th>
+                      <th>Clocked In</th>
+                      <th>Clocked Out</th>
+                      <th className="text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dayPunches.map((x) => {
+                      const name = firstLastName(x.punch.fullname);
+                      return (
+                        <tr key={x.punch.id}>
+                          <td style={{ textAlign: 'left' }}>
+                            <div className="ews-modal-emp">
+                              <span className="ews-modal-avatar">{initials(name)}</span>
+                              <span className="ews-modal-emp-name">{name}</span>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="text-nowrap">
+                              <i className="mdi mdi-clock-start text-success me-1"></i>
+                              {formatPunchTime(x.punch.oExecDate)}
+                            </span>
+                          </td>
+                          <td>
+                            {x.outAt ? (
+                              <span className="text-nowrap">
+                                <i className="mdi mdi-clock-end text-danger me-1"></i>
+                                {formatPunchTime(x.punch.oOutDate)}
+                              </span>
+                            ) : (
+                              <span className="text-muted fst-italic">In Progress</span>
+                            )}
+                          </td>
+                          <td className="text-center">
+                            {x.outAt ? (
+                              <span className="badge rounded-pill bg-light text-secondary border">
+                                <i className="mdi mdi-check"></i> Completed
+                              </span>
+                            ) : (
+                              <span className="badge rounded-pill bg-success-subtle text-success">
+                                <span
+                                  className="d-inline-block rounded-circle me-1"
+                                  style={{ width: 7, height: 7, background: '#16a34a' }}
+                                ></span>
+                                Active
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </Table>
+              </div>
+            </>
           )}
         </ModalBody>
       </Modal>

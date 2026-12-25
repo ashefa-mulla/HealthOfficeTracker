@@ -1088,14 +1088,17 @@ const Top10TaskList: React.FC = () => {
       },
       {
         header: 'Task',
-        accessorKey: 'task',
+        accessorKey: 'priority',
         enableSorting: true,
         cell: (info) => {
           const row = info.row.original;
-          const taskText = row.task || row.Task || row.priority || row.Priority || '-';
+          // The procedure returns the task title (Tbl_TaskList.Subject) under the alias "Priority"
+          const title = row.priority || row.Priority || '';
+          const description = row.task || row.Task || '';
+          // Show only the title; rows saved without one fall back to the description
           return (
             <span className="task-text-cell" style={{ fontWeight: 500 }}>
-              {taskText}
+              {title || description || '-'}
             </span>
           );
         },
@@ -1334,15 +1337,15 @@ const Top10TaskList: React.FC = () => {
         item.PointPerson ||
         ''
       ).toLowerCase();
-      const task = String(
-        item.task ||
-        item.Task ||
-        item.subject ||
-        item.Subject ||
-        item.priority ||
-        item.Priority ||
-        ''
-      ).toLowerCase();
+      // Title (priority / subject) and description (task) are both searchable
+      const titleAndDescription = [
+        item.task,
+        item.Task,
+        item.subject,
+        item.Subject,
+        item.priority,
+        item.Priority,
+      ].map((value) => String(value || '').toLowerCase());
       const project = String(
         item.project ||
         item.Project ||
@@ -1374,7 +1377,7 @@ const Top10TaskList: React.FC = () => {
       const id = String(item.id || item.ID || '');
 
       return (
-        task.includes(term) ||
+        titleAndDescription.some((text) => text.includes(term)) ||
         project.includes(term) ||
         subProject.includes(term) ||
         category.includes(term) ||

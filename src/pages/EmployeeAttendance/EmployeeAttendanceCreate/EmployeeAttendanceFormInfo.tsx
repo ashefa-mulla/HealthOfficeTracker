@@ -9,6 +9,8 @@ import {
   SelectOption,
 } from '@/Components/Common/Forms';
 import { RootState } from '@/slices';
+import { useAuthStore } from '@/store/useAuthStore';
+import { isAdminUser } from '@/helpers/userHelper';
 import { EmployeeAttendanceForm } from '@/types/employeeAttendance/employeeAttendance.schema';
 
 interface EmployeeAttendanceFormInfoProps {
@@ -55,7 +57,12 @@ const EmployeeAttendanceFormInfo: React.FC<EmployeeAttendanceFormInfoProps> = ({
       : (selected?.isApproved ?? selected?.isapproved ?? selected?.IsApproved ?? false)
   );
 
-  const isLocked = isViewMode || isApproved;
+  // Admin-only: approve / unapprove, and edit a record that is already approved.
+  // Non-admins see an approved record as locked (view-only).
+  const { profileInfo } = useAuthStore();
+  const isAdmin = isAdminUser(profileInfo || JSON.parse(localStorage.getItem('userProfile') || '{}'));
+  const canToggleApproval = isAdmin && !isViewMode;
+  const isLocked = isViewMode || (isApproved && !isAdmin);
 
   const employeeOptions = useMemo<SelectOption[]>(() => {
     const rawList = dropdowns?.employees || dropdowns?.employeeList || [];
@@ -128,18 +135,24 @@ const EmployeeAttendanceFormInfo: React.FC<EmployeeAttendanceFormInfoProps> = ({
               <small className="text-muted">
                 {isViewMode
                   ? isApproved
-                    ? 'This attendance record is approved and locked (view-only).'
-                    : 'This attendance record is pending approval (view-only).'
+                    ? isAdmin
+                      ? 'Approved. Use the edit button in the list to change this record.'
+                      : 'Approved and locked. Only an admin can change this record.'
+                    : 'Pending approval.'
                   : isApproved
-                  ? 'Attendance is approved and locked. Click "Approved" button to unlock and edit.'
-                  : 'Click "Approve" button to verify and lock this attendance record.'}
+                  ? isAdmin
+                    ? 'Approved. You can edit this record. Click "Unapprove", then Update, to make it pending again.'
+                    : 'Approved and locked. Only an admin can edit or unapprove this record.'
+                  : isAdmin
+                  ? 'Click "Approve", then Update, to verify and lock this record.'
+                  : 'Pending approval. An admin will approve this record.'}
               </small>
             </div>
           </div>
 
           <div>
-            {isViewMode ? (
-              // IN VIEW MODE: Non-clickable / disabled button (cannot enable or disable)
+            {!canToggleApproval ? (
+              // VIEW MODE, or a non-admin: status only (not clickable)
               isApproved ? (
                 <button
                   type="button"
@@ -165,18 +178,17 @@ const EmployeeAttendanceFormInfo: React.FC<EmployeeAttendanceFormInfoProps> = ({
                 </button>
               )
             ) : (
-              // IN EDIT MODE: User can toggle between Approved (Locked) and Approve
+              // ADMIN, EDIT MODE: approve or unapprove (saved with Update)
               isApproved ? (
                 <button
                   type="button"
-                  className="btn btn-sm btn-success d-flex align-items-center gap-1 shadow-sm px-3 py-2"
+                  className="btn btn-sm btn-outline-warning d-flex align-items-center gap-1 px-3 py-2"
                   style={{ borderRadius: 8 }}
                   onClick={() => setValue('isApproved', false, { shouldDirty: true, shouldValidate: true })}
-                  title="Click to unlock and edit fields"
+                  title="Unapprove to make this record pending and editable for others"
                 >
-                  <i className="mdi mdi-check-decagram font-size-16"></i>
-                  <span className="fw-semibold">Approved</span>
-                  <span className="badge bg-white text-success ms-1 font-size-10">Locked</span>
+                  <i className="mdi mdi-lock-open-variant-outline font-size-16"></i>
+                  <span className="fw-semibold">Unapprove</span>
                 </button>
               ) : (
                 <button
